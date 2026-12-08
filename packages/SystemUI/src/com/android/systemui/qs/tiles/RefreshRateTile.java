@@ -11,6 +11,13 @@ import static android.provider.Settings.System.PEAK_REFRESH_RATE;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.database.ContentObserver;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.RemoteException;
@@ -38,6 +45,8 @@ import com.android.systemui.res.R;
 import com.android.systemui.util.settings.SystemSettings;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 
 import javax.inject.Inject;
 
@@ -58,8 +67,9 @@ public class RefreshRateTile extends QSTileImpl<QSTile.BooleanState> {
     private final RefreshRateManager mManager;
     private final SettingsObserver mObserver;
 
-    @Nullable
-    private Icon mIcon = null;
+    private static final int ICON_SIZE_PX = 96;
+
+    private final Map<String, Icon> mIconCache = new HashMap<>();
 
     private int mMinRefreshRate;
     private int mPeakRefreshRate;
@@ -172,12 +182,12 @@ public class RefreshRateTile extends QSTileImpl<QSTile.BooleanState> {
         if (!isAvailable()) {
             return;
         }
-        if (mIcon == null) {
-            mIcon = maybeLoadResourceIcon(R.drawable.ic_refresh_rate);
-        }
+        String iconText = getRefreshRateIconText();
         state.state = mRequestedRefreshRate > 0 || mRequestedMemcRefreshRate > 0
                 ? Tile.STATE_UNAVAILABLE : Tile.STATE_ACTIVE;
-        state.icon = mIcon;
+        state.icon = iconText != null
+                ? getOrCreateRateIcon(iconText)
+                : maybeLoadResourceIcon(R.drawable.ic_refresh_rate);
         state.label = mContext.getString(R.string.refresh_rate_tile_label);
         state.contentDescription = mContext.getString(R.string.refresh_rate_tile_label);
         state.secondaryLabel = getRefreshRateLabel();
@@ -221,6 +231,70 @@ public class RefreshRateTile extends QSTileImpl<QSTile.BooleanState> {
             return String.valueOf(mPeakRefreshRate) + " Hz";
         }
         return String.valueOf(mMinRefreshRate) + " ~ " + String.valueOf(mPeakRefreshRate) + " Hz";
+    }
+
+    @Nullable
+    private String getRefreshRateIconText() {
+        if (mRequestedMemcRefreshRate > 0) {
+            return String.valueOf(mRequestedMemcRefreshRate);
+        }
+        if (mRequestedRefreshRate > 0) {
+            return String.valueOf(mRequestedRefreshRate);
+        }
+        if (!isRefreshRateValid()) {
+            return null;
+        }
+        if (mMinRefreshRate == mPeakRefreshRate) {
+            return String.valueOf(mPeakRefreshRate);
+        }
+        return "Auto";
+    }
+
+    private Icon getOrCreateRateIcon(String text) {
+        Icon cached = mIconCache.get(text);
+        if (cached != null) {
+            return cached;
+        }
+
+        final int size = ICON_SIZE_PX;
+        final Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        final Canvas canvas = new Canvas(bitmap);
+
+        final float strokeWidth = size * 0.075f;
+        final float inset = strokeWidth / 2f + size * 0.04f;
+        final RectF arcBounds = new RectF(inset, inset, size - inset, size - inset);
+
+        final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ringPaint.setColor(Color.WHITE);
+        ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setStrokeWidth(strokeWidth);
+        ringPaint.setStrokeCap(Paint.Cap.ROUND);
+        canvas.drawArc(arcBounds, 90f, 270f, false, ringPaint);
+
+        final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        textPaint.setColor(Color.WHITE);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+
+        final int len = text.length();
+        float textSize = len <= 2 ? size * 0.36f : (len == 3 ? size * 0.30f : size * 0.25f);
+        textPaint.setTextSize(textSize);
+
+        final float innerDiameter = size - 2f * (inset + strokeWidth / 2f);
+        final float maxTextWidth = innerDiameter * 0.84f;
+        final float measuredWidth = textPaint.measureText(text);
+        if (measuredWidth > maxTextWidth && measuredWidth > 0f) {
+            textPaint.setTextSize(textSize * (maxTextWidth / measuredWidth));
+        }
+
+        final Paint.FontMetrics fm = textPaint.getFontMetrics();
+        final float centerX = size / 2f;
+        final float baselineY = size / 2f - (fm.ascent + fm.descent) / 2f;
+        canvas.drawText(text, centerX, baselineY, textPaint);
+
+        final Icon icon = new DrawableIcon(new BitmapDrawable(mContext.getResources(), bitmap));
+        mIconCache.put(text, icon);
+        return icon;
     }
 
     private final class SettingsObserver extends ContentObserver {
