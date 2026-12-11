@@ -31,6 +31,7 @@ import static android.internal.perfetto.protos.Windowmanagerservice.RootWindowCo
 import static android.os.Trace.TRACE_TAG_WINDOW_MANAGER;
 import static android.view.Display.DEFAULT_DISPLAY;
 import static android.view.Display.INVALID_DISPLAY;
+import static android.view.WindowManager.DISPLAY_IME_POLICY_FALLBACK_DISPLAY;
 import static android.view.WindowManager.LayoutParams.PRIVATE_FLAG_SUSTAINED_PERFORMANCE_MODE;
 import static android.view.WindowManager.LayoutParams.TYPE_KEYGUARD_DIALOG;
 import static android.view.WindowManager.LayoutParams.TYPE_NOTIFICATION_SHADE;
@@ -133,6 +134,7 @@ import android.util.proto.ProtoOutputStream;
 import android.view.Display;
 import android.view.DisplayInfo;
 import android.view.SurfaceControl;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.window.DesktopExperienceFlags;
 import android.window.DesktopModeFlags;
@@ -479,11 +481,32 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
             topFocusedDisplayId = DEFAULT_DISPLAY;
         }
         if (mTopFocusedDisplayId != topFocusedDisplayId) {
+            final DisplayContent prevTopDc = getDisplayContent(mTopFocusedDisplayId);
             mTopFocusedDisplayId = topFocusedDisplayId;
             mWmService.mInputManager.setFocusedDisplay(topFocusedDisplayId);
             mWmService.mPolicy.setTopFocusedDisplay(topFocusedDisplayId);
             mWmService.mAccessibilityController.setFocusedDisplay(topFocusedDisplayId);
             ProtoLog.d(WM_DEBUG_FOCUS_LIGHT, "New topFocusedDisplayId=%d", topFocusedDisplayId);
+
+            // Virtual displays using DISPLAY_IME_POLICY_FALLBACK_DISPLAY have no local IME
+            // insets control, so when focus leaves them the client window keeps thinking IME
+            // is requested visible (e.g. 511 instead of 503) and drops subsequent show() calls.
+            if (prevTopDc != null
+                    && prevTopDc.getImePolicy() == DISPLAY_IME_POLICY_FALLBACK_DISPLAY) {
+                final InputTarget prevInputTarget = prevTopDc.getImeInputTarget();
+                final WindowState prevWin = prevInputTarget instanceof WindowState
+                        ? (WindowState) prevInputTarget
+                        : prevTopDc.mCurrentFocus;
+                if (prevWin != null && prevWin.isRequestedVisible(WindowInsets.Type.ime())) {
+                    prevWin.setRequestedVisibleTypes(0, WindowInsets.Type.ime());
+                    prevWin.hideInsets(WindowInsets.Type.ime(), null /* statsToken */);
+                    final InsetsControlTarget imeHost = prevTopDc.getImeHost(prevWin);
+                    if (imeHost instanceof DisplayContent.RemoteInsetsControlTarget remoteHost) {
+                        remoteHost.setImeInputTargetRequestedVisibility(
+                                false /* visible */, null /* statsToken */);
+                    }
+                }
+            }
         }
         return changed;
     }

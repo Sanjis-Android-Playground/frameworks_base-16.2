@@ -8530,11 +8530,10 @@ public class WindowManagerService extends IWindowManager.Stub
             synchronized (mGlobalLock) {
                 final InputTarget imeInputTarget = getInputTargetFromWindowTokenLocked(windowToken);
                 if (imeInputTarget != null) {
-                    imeInputTarget.getDisplayContent()
-                            .updateImeInputAndControlTarget(imeInputTarget);
-
                     // In case of a virtual display that may not show the IME, reset the
-                    // inputTarget of all other displays
+                    // inputTarget (and control target) of all other displays before updating
+                    // the new target display so stale control targets on the fallback display
+                    // hand control back to RemoteInsetsControlTarget.
                     WindowState imeInputTargetWindow = imeInputTarget.getWindowState();
                     if (imeInputTargetWindow != null) {
                         final InsetsControlTarget fallback = imeInputTarget.getDisplayContent()
@@ -8546,11 +8545,18 @@ public class WindowManagerService extends IWindowManager.Stub
                                     .getDisplayId();
                             mRoot.forAllDisplays(display -> {
                                 if (display.getDisplayId() != currentDisplayId) {
-                                    display.setImeInputTarget(null /* target */);
+                                    display.updateImeInputAndControlTarget(null /* target */);
+                                    if (display.getImeControlTarget()
+                                            != display.computeImeControlTarget()) {
+                                        display.updateImeControlTarget(
+                                                false /* forceUpdateImeParent */);
+                                    }
                                 }
                             });
                         }
                     }
+                    imeInputTarget.getDisplayContent()
+                            .updateImeInputAndControlTarget(imeInputTarget);
                 }
             }
         }
